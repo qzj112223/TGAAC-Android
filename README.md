@@ -33,6 +33,7 @@
 - [性能实测（60 帧）](#性能实测60-帧)
 - [操作与覆盖菜单](#操作与覆盖菜单)
 - [自己生成数据包（本仓库不提供）](#自己生成数据包本仓库不提供)
+  - [第 0 步：把游戏和密钥从你自己的主机里取出来](#第-0-步把游戏和密钥从你自己的主机里取出来)
   - [第一部分：自己动手做](#第一部分自己动手做)
   - [第二部分：交给 Agent 做（提示词）](#第二部分交给-agent-做提示词)
 - [常见问题](#常见问题)
@@ -164,11 +165,131 @@ py -m porter install TheGreatAceAttorneyChronicles-data --device <序列号>
 - **第一部分**：自己按命令一步步执行（透明可控）
 - **第二部分**：把完整提示词交给 Claude Code / Codex / Alma 等 coding agent 自动完成并验收
 
+### 第 0 步：把游戏和密钥从你自己的主机里取出来
+
+> 这一步只对**你自己拥有并持有的游戏**成立。本仓库不提供、也不接受任何人提供 dump、密钥或数据包。没有主机就先别往下看 —— 别人给你的文件既不合规，也大概率版本对不上。
+
+#### 0.1 需要的硬件与软件
+
+| 需要 | 说明 |
+|---|---|
+| 一台能跑 Atmosphere（大气层）的第一代 Switch | 只有初代机器能进 RCM；Lite / OLED 需要硬破 |
+| 正版卡带 **或** 你账号下的数字版 | 二选一；更新档 / DLC 可选 |
+| `nxdumptool.nro` | 放进 `sd:/switch/` |
+| `Lockpick_RCM.bin` | 放进 `sd:/bootloader/payloads/` |
+| SD 卡 | XCI 动辄 4~8 GB，留足空间；文件系统 FAT32 或 exFAT |
+| 数据线 / 读卡器 | 把文件搬到电脑 |
+
+#### 0.2 到底需要哪几个文件
+
+```text
+<游戏>.xci  或  <游戏>.nsp      本体（base），必须有
+<游戏>_update.nsp             更新档，可选；版本要与 APK 匹配
+<游戏>_dlc.nsp                DLC，可选
+prod.keys                     解包密钥，必须有
+```
+
+三样东西摆进**同一个目录**，后面的 `porter` 直接吃这个目录。
+
+#### 0.3 方式 A：正版卡带（最快，推荐）
+
+```text
+① 插卡带 → 开机进 hbmenu → 打开 nxdumptool
+② 主菜单选 Gamecard（卡带）→ 选中你的游戏
+③ 选 Dump gamecard content（整张卡导成 XCI）
+④ 等进度走完，文件落在 sd:/switch/nxdumptool/ 下
+⑤ 记下文件名和大小，进 0.7 校验
+```
+
+卡带 dump 的好处：不依赖机器里装没装这游戏，换张卡也能做；坏处是只有本体，更新档要另外从数字版那边 dump。
+
+#### 0.4 方式 B：数字版（从机器里已安装的内容导出）
+
+```text
+① hbmenu → nxdumptool
+② 主菜单选 Installed applications（已安装内容）
+③ 找到 The Great Ace Attorney Chronicles（Title ID 0100D7F00FAAA000）
+④ Dump base application NSP；有更新先 dump 更新，有 DLC 再 dump DLC
+⑤ 文件同样落在 sd:/switch/nxdumptool/
+```
+
+> nxdumptool 不同版本菜单文字会变，认关键词就行：`Gamecard` / `Installed` / `Dump` / `NSP` / `XCI` / `base` / `update` / `dlc`。
+
+#### 0.5 密钥：Lockpick_RCM
+
+`porter` 解包 RomFS 需要 `prod.keys`（里面有 `header_key`、`key_area_key_application_*`、`titlekek_*`）。这个文件**只能**从你自己的主机 dump。
+
+```text
+① 关机，进 RCM（初代机：短接 + 注入 payload）
+② 用 hekate 引导 → Payloads → Lockpick_RCM.bin
+③ 菜单选 Dump from SysNAND（不要选 EmuNAND，除非游戏装在虚拟系统里）
+④ 完成后 prod.keys 在 sd:/switch/prod.keys
+```
+
+拿到后立刻做两件事：
+
+- **备份**一份到电脑，别只留在 SD 卡上
+- **核对内容**：文件里应该有成组的 `key_area_key_application_0x..` 和 `titlekek_0x..`。行数明显偏少说明固件太老或 dump 失败，重新做一次，别硬着头皮往下跑
+
+> 密钥一旦泄露等于把主机钥匙交出去，而且不同固件版本的 keys 不完全通用。它属于「本机私有」，不进 git、不发群、不贴日志。
+
+#### 0.6 把文件搬到电脑
+
+任选一种：
+
+```text
+读卡器     最稳，直接把 sd:/switch/nxdumptool/ 和 sd:/switch/prod.keys 拷出来
+MTP        Switch 接 USB → 电脑里出现 "Nintendo Switch" 设备 → 同样两个路径
+FTP        机器上开 ftp 服务（如 ftpd），电脑用 WinSCP / FileZilla 拖
+```
+
+在电脑上建一个工作目录，例如 `D:\tgaac-dump\`，把 XCI/NSP 和 `prod.keys` 都放进去。
+
+#### 0.7 校验：三个数字对上再往下走
+
+先装工具链（后面 porter 也用同一套 Python）：
+
+```bash
+git clone https://github.com/shirai91/nx2android.git
+cd nx2android
+py -m pip install -r requirements.txt
+```
+
+然后确认 porter 认得出这个目录：
+
+```bash
+py -m porter inspect D:\tgaac-dump
+```
+
+**这一步该看到什么：**
+
+| 项目 | 期望值 |
+|---|---|
+| Title ID | `0100D7F00FAAA000` |
+| 游戏名 | The Great Ace Attorney Chronicles |
+| RomFS 解出的文件数 | 约 **5,183** 个 |
+| RomFS 大小 | 约 **4.22 GB**（压缩后数据包 3.97 GiB） |
+
+如果 `inspect` 打印 `no game profile for ...` 并以退出码 1 结束 —— **这是正常的**，说明上游还没有这个游戏的正式 profile，下一步加 `--experimental` 走临时 profile 即可，不是你的 dump 有问题。
+
+#### 0.8 第 0 步的常见失败
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| nxdumptool 里看不到游戏 | 数字版装在别的用户 / 虚拟系统里；或卡带没插稳 |
+| dump 出来的 NSP 只有几十 MB | 那是 **ticket 或 update**，不是本体；回到 0.4 重选 `base` |
+| `inspect` 报 keys 相关错误 | `prod.keys` 路径不对，或文件太旧缺 key；重跑 Lockpick_RCM |
+| 解出来的 RomFS 只有几 MB | 密钥不对，或者目录里根本没本体文件 |
+| XCI 拷到电脑打不开 | SD 卡 exFAT 掉文件；`chkdsk` 或重新 dump |
+| 进游戏黑屏但 UI 正常 | dump 没问题，是 profile 缺 `tex_flush_upload` / `tex_dirty_upload`，见第一部分第 4 小节 |
+
+---
+
 ### 第一部分：自己动手做
 
 #### 准备条件
 
-1. **游戏本体**：从自己主机 dump 的 XCI 或 NSP（更新与 DLC 可放在同一目录）
+1. **游戏本体**：从自己主机 dump 的 XCI 或 NSP（更新与 DLC 可放在同一目录）—— 怎么做见上面的 [第 0 步](#第-0-步把游戏和密钥从你自己的主机里取出来)
 2. **密钥**：`prod.keys`（使用 `Lockpick_RCM` 等工具从自己主机 dump，**切勿**从网络下载）
 3. **Python 3.11+**
 4. **Android NDK**（`porter` 会自动检测，缺失时提示路径）。本流程已在 **Windows 11** 实测通过；macOS / Linux **未实测**
@@ -278,6 +399,28 @@ cd out && zip -0 -r TheGreatAceAttorneyChronicles-data.zip TheGreatAceAttorneyCh
 
 > 拿不到 1/2 就停下来问，不要用网上找的 keys 或游戏文件。
 
+#### 第 0 阶段：先确认这些文件是用户自己的（不通过就别往下走）
+
+```bash
+# 1) 目录里到底有什么：应当有 *.xci 或 *.nsp，以及 prod.keys
+ls -la /path/to/game-folder
+
+# 2) 密钥像不像样：成组的 key_area_key_application_* / titlekek_*
+grep -cE '^(key_area_key_application|titlekek)' /path/to/game-folder/prod.keys
+
+# 3) porter 认不认得出这个目录
+py -m porter inspect /path/to/game-folder
+```
+
+| 结果 | 判断 |
+|---|---|
+| 没有 `.xci` / `.nsp`，或 NSP 只有几十 MB | **停**：那是 update 或 ticket，不是本体，请用户重新 dump |
+| `prod.keys` 命中数 0，或缺 `key_area_key_application_0x..` | **停**：密钥不完整，请用户重跑 Lockpick_RCM |
+| `inspect` 打印 `no game profile for ...`，退出码 1 | **正常**，加 `--experimental` 继续 |
+| `inspect` 报 RomFS ≈ 5,183 文件 / ≈ 4.22 GB | 正常，继续 |
+
+任何一项「停」，都要把具体缺失（哪个文件、多少字节、缺哪些 key 前缀）报给用户，**不要自己去找替代文件**。
+
 #### 步骤（全部在 Windows 11 实测过）
 
 ##### 1. 取工具
@@ -368,6 +511,36 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 | 存档读不到 | 数据包需来自**同一版本**的游戏，勿混用不同本体版本 |
 
 </details>
+
+#### 提示词 B：只有主机，电脑侧什么都没有
+
+把下面这段给 agent，它会先带你把自己的主机 dump 出来，再接着走 A 流程。
+
+<details>
+<summary>展开：从主机 dump 开始的提示词</summary>
+
+> 我要从**我自己拥有**的 Switch 上 dump《大逆转裁判 1&2》并做成 Android 移植的数据包。请不要提供、也不要建议我去下载任何游戏文件或 `prod.keys`。
+>
+> **第一步：先问我三个问题，再给清单**
+> 1. 主机型号（初代 / Lite / OLED）和是否已装 Atmosphere
+> 2. 游戏是卡带还是数字版；有没有装更新档 / DLC
+> 3. SD 卡剩余空间、电脑是 Windows 还是 macOS
+>
+> **第二步：按我的回答给出一份逐步清单**，每一步都要写清「在哪个设备上做、看到什么算成功、失败先看什么」。至少覆盖：
+> - 把 `nxdumptool.nro` 放 `sd:/switch/`、`Lockpick_RCM.bin` 放 `sd:/bootloader/payloads/`
+> - 卡带：`Gamecard` → 选中游戏 → 导成 XCI；数字版：`Installed applications` → 选 Title ID `0100D7F00FAAA000` → 导 base（更新 / DLC 另导）
+> - 用 Lockpick_RCM 从 SysNAND dump `prod.keys` 到 `sd:/switch/`
+> - 把文件搬进电脑同一个目录
+>
+> **第三步：验收**，逐条让我确认：
+> - 本体文件大小合理（不是几十 MB 的 ticket），更新档版本与我要装的 APK 一致
+> - `prod.keys` 里存在成组的 `key_area_key_application_0x..` 与 `titlekek_0x..`
+> - `py -m porter inspect <目录>` 能报出 Title ID `0100D7F00FAAA000` 与约 5,183 个 RomFS 文件
+>
+> **红线**：不许下载别人的 keys 或游戏文件；不许把 keys / dump 写进任何仓库或报告正文；缺东西就停下来问我，不要用近似文件顶替。
+
+</details>
+
 
 ---
 
